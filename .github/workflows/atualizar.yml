@@ -28,12 +28,29 @@ jobs:
         id: gerar
         run: |
           mkdir -p docs cache
+          cp index.html docs/index.html
           falhas=""
-          python scripts/lotofacil_stats.py  --no-open --saida docs/lotofacil.html  --cache cache/lotofacil.json  || falhas="$falhas Lotofácil"
-          python scripts/quina_stats.py      --no-open --saida docs/quina.html      --cache cache/quina.json      || falhas="$falhas Quina"
-          python scripts/diadesorte_stats.py --no-open --saida docs/diadesorte.html --cache cache/diadesorte.json || falhas="$falhas Dia-de-Sorte"
-          # Se na LOTECE a data e a extração saírem trocadas, acrescente  --rotulo-depois  na linha abaixo
-          python scripts/lotece_stats.py     --no-open --saida docs/lotece.html     --cache cache/lotece.json     || falhas="$falhas LOTECE"
+
+          # roda um jogo; se falhar, anota o nome e mostra o erro no "Summary" da execução
+          rodar() {
+            nome="$1"; shift
+            if ! "$@" > "log_$nome.txt" 2>&1; then
+              falhas="$falhas $nome"
+              {
+                echo "### Falhou: $nome"
+                echo '```'
+                tail -n 20 "log_$nome.txt"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            cat "log_$nome.txt"
+          }
+
+          rodar Lotofácil python lotofacil_stats.py --no-open --saida docs/lotofacil.html --cache cache/lotofacil.json
+          rodar Quina     python quina_stats.py     --no-open --saida docs/quina.html     --cache cache/quina.json
+          # Se na LOTECE a data e a extração saírem trocadas, acrescente  --rotulo-depois  no fim da linha abaixo
+          rodar LOTECE    python lotece_stats.py    --no-open --saida docs/lotece.html    --cache cache/lotece.json
+
           echo "falhas=${falhas# }" >> "$GITHUB_OUTPUT"
 
       - name: Guardar o cache (só se houver resultados novos)
@@ -72,5 +89,5 @@ jobs:
         env:
           FALHAS: ${{ needs.atualizar.outputs.falhas }}
         run: |
-          echo "::error::Não consegui atualizar: $FALHAS (o relatório anterior, se existir, continua no ar)"
+          echo "::error::Não consegui atualizar: $FALHAS (veja o erro no Summary da execução)"
           exit 1
