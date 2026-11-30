@@ -1,0 +1,76 @@
+name: Atualizar estatísticas
+
+on:
+  schedule:
+    - cron: "17 */2 * * *"   # a cada 2 horas (horário UTC; Brasília = UTC-3)
+  workflow_dispatch:          # permite rodar na mão (aba Actions > Run workflow)
+
+concurrency:
+  group: atualizar-estatisticas
+  cancel-in-progress: false
+
+jobs:
+  atualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    outputs:
+      falhas: ${{ steps.gerar.outputs.falhas }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Buscar resultados e gerar os relatórios
+        id: gerar
+        run: |
+          mkdir -p docs cache
+          falhas=""
+          python scripts/lotofacil_stats.py  --no-open --saida docs/lotofacil.html  --cache cache/lotofacil.json  || falhas="$falhas Lotofácil"
+          python scripts/quina_stats.py      --no-open --saida docs/quina.html      --cache cache/quina.json      || falhas="$falhas Quina"
+          python scripts/diadesorte_stats.py --no-open --saida docs/diadesorte.html --cache cache/diadesorte.json || falhas="$falhas Dia-de-Sorte"
+          # Se na LOTECE a data e a extração saírem trocadas, acrescente  --rotulo-depois  na linha abaixo
+          python scripts/lotece_stats.py     --no-open --saida docs/lotece.html     --cache cache/lotece.json     || falhas="$falhas LOTECE"
+          echo "falhas=${falhas# }" >> "$GITHUB_OUTPUT"
+
+      - name: Guardar o cache (só se houver resultados novos)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A cache || true
+          if git diff --cached --quiet; then
+            echo "Nenhum resultado novo."
+          else
+            git commit -m "Novos resultados"
+            git push
+          fi
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  publicar:
+    needs: atualizar
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Avisar se algum jogo não atualizou
+        if: needs.atualizar.outputs.falhas != ''
+        env:
+          FALHAS: ${{ needs.atualizar.outputs.falhas }}
+        run: |
+          echo "::error::Não consegui atualizar: $FALHAS (o relatório anterior, se existir, continua no ar)"
+          exit 1

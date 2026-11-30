@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+# relatórios são gerados a cada execução e publicados pelo workflow
+docs/lotofacil.html
+docs/quina.html
+docs/diadesorte.html
+docs/lotece.html
