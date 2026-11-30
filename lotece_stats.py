@@ -509,8 +509,14 @@ def resumo_terminal(R):
 # HTML
 # ======================================================================
 CSS = """
-:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--card:#f1f7f8;--bd:#d6e4e7;--ac:#0b7285;--bar:#7fc4d0;--hot:#d9480f;--cold:#1971c2}
-@media (prefers-color-scheme:dark){:root{--bg:#14191a;--fg:#ececf0;--mut:#9ab0b5;--card:#1d2527;--bd:#2f3d40;--ac:#66d9e8;--bar:#1f7a89;--hot:#ff8c5a;--cold:#74b4ff}}
+:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--card:#f1f7f8;--bd:#d6e4e7;--ac:#0b7285;--bar:#7fc4d0;--hot:#d9480f;--cold:#1971c2;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#14191a;--fg:#ececf0;--mut:#9ab0b5;--card:#1d2527;--bd:#2f3d40;--ac:#66d9e8;--bar:#1f7a89;--hot:#ff8c5a;--cold:#74b4ff;color-scheme:dark}}
+:root[data-theme="light"]{--bg:#fff;--fg:#1a1a1a;--mut:#666;--card:#f1f7f8;--bd:#d6e4e7;--ac:#0b7285;--bar:#7fc4d0;--hot:#d9480f;--cold:#1971c2;color-scheme:light}
+:root[data-theme="dark"]{--bg:#14191a;--fg:#ececf0;--mut:#9ab0b5;--card:#1d2527;--bd:#2f3d40;--ac:#66d9e8;--bar:#1f7a89;--hot:#ff8c5a;--cold:#74b4ff;color-scheme:dark}
+.tema{position:fixed;top:12px;right:12px;z-index:10;padding:7px 14px;border-radius:20px;border:1px solid var(--bd);background:var(--card);color:var(--fg);font:inherit;font-size:.85rem;cursor:pointer;box-shadow:0 1px 5px rgba(0,0,0,.25)}
+.tema:hover{border-color:var(--ac)}.wrap h1{padding-right:120px}
+@media print{.tema{display:none}}
+@media (max-width:600px){.wrap h1{font-size:1.4rem;padding-right:108px}body{padding:14px}}
 *{box-sizing:border-box}body{margin:0;padding:20px;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.45}
 .wrap{max-width:1100px;margin:auto}h1{margin:0 0 4px}h2{margin:34px 0 10px;border-bottom:2px solid var(--ac);padding-bottom:4px}
 .mut{color:var(--mut);font-size:.9em}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
@@ -525,6 +531,18 @@ th{cursor:pointer;background:var(--card);position:sticky;top:0}th:hover{color:va
 table.nosort th{cursor:default}.tl{text-align:left!important}
 .wide{overflow-x:auto;max-height:640px;overflow-y:auto}.hot{color:var(--hot);font-weight:600}.cold{color:var(--cold);font-weight:600}
 .heat td{text-align:center;padding:7px 4px}.aviso{border-left:4px solid var(--hot);padding:8px 12px;background:var(--card);border-radius:6px;font-size:.9em}
+"""
+
+JS_TEMA_HEAD = """
+(function(){var t=null;try{t=localStorage.getItem('tema')}catch(e){}
+if(t!=='dark'&&t!=='light'){t=(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'}
+document.documentElement.setAttribute('data-theme',t)})();
+"""
+
+JS_TEMA = """
+(function(){var b=document.getElementById('tema'),r=document.documentElement;
+function rot(){b.textContent=r.getAttribute('data-theme')==='dark'?'☀️ Claro':'🌙 Escuro'}
+b.onclick=function(){var n=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',n);try{localStorage.setItem('tema',n)}catch(e){};rot()};rot()})();
 """
 
 JS = """
@@ -586,7 +604,7 @@ def gerar_html(R):
     ult = ex[-1]
     h = ["<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'>"
          "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-         f"<title>LOTECE - Loteria dos Sonhos - Estatísticas</title><style>{CSS}</style></head><body><div class='wrap'>"]
+         f"<title>LOTECE - Loteria dos Sonhos - Estatísticas</title><script>{JS_TEMA_HEAD}</script><style>{CSS}</style></head><body><button class='tema' id='tema' type='button' aria-label='Alternar entre tema claro e escuro'></button><div class='wrap'>"]
     por_ext = ", ".join(f"{n}: {v['n']}" for n, v in R["por_ext"].items())
     h.append("<h1>Loteria dos Sonhos (LOTECE) — Estatísticas completas</h1>"
              f"<div class='mut'>{T} extrações analisadas ({ex[0]['data']} a {ult['data']}) · {P} números sorteados · "
@@ -705,7 +723,7 @@ def gerar_html(R):
                  "".join(f"<td{' style=font-weight:700' if i == 0 else ''}>{p}</td>" for i, p in enumerate(e["premios"])) + "</tr>")
     h.append("</tbody></table></div>")
     h.append("<p class='mut' style='margin-top:30px'>A Loteria dos Sonhos é um jogo de azar: cada extração é independente e estas estatísticas "
-             f"descrevem o passado, não preveem resultados futuros.</p></div><script>{JS}</script></body></html>")
+             f"descrevem o passado, não preveem resultados futuros.</p></div><script>{JS}{JS_TEMA}</script></body></html>")
     return "".join(h)
 
 
