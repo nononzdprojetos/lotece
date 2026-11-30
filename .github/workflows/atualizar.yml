@@ -24,12 +24,14 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Buscar resultados e gerar os relatórios
+      - name: Buscar resultados e gerar o relatório
         id: gerar
         run: |
           mkdir -p docs cache
-          cp index.html docs/index.html
           falhas=""
+
+          # a página inicial do site abre direto no relatório da LOTECE
+          echo '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0; url=lotece.html"><title>Loteria dos Sonhos - Estatísticas</title></head><body><p><a href="lotece.html">Abrir as estatísticas da Loteria dos Sonhos</a></p></body></html>' > docs/index.html
 
           # roda um jogo; se falhar, anota o nome e mostra o erro no "Summary" da execução
           rodar() {
@@ -46,10 +48,8 @@ jobs:
             cat "log_$nome.txt"
           }
 
-          rodar Lotofácil python lotofacil_stats.py --no-open --saida docs/lotofacil.html --cache cache/lotofacil.json
-          rodar Quina     python quina_stats.py     --no-open --saida docs/quina.html     --cache cache/quina.json
-          # Se na LOTECE a data e a extração saírem trocadas, acrescente  --rotulo-depois  no fim da linha abaixo
-          rodar LOTECE    python lotece_stats.py    --no-open --saida docs/lotece.html    --cache cache/lotece.json
+          # Se a data e a extração saírem trocadas, acrescente  --rotulo-depois  no fim da linha abaixo
+          rodar LOTECE python lotece_stats.py --no-open --saida docs/lotece.html --cache cache/lotece.json
 
           echo "falhas=${falhas# }" >> "$GITHUB_OUTPUT"
 
