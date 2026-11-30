@@ -54,6 +54,27 @@ def agora():
     return datetime.now(timezone(timedelta(hours=-3)))
 
 
+CORRECOES = []   # (data_errada, data_corrigida) feitas nesta execução
+
+
+def corrigir_data(d, hoje=None):
+    """O site às vezes publica o ano errado (ex.: 30/09/0206 em vez de 2026).
+    Datas implausíveis (antes de 2000 ou no futuro) são trazidas para o ano mais
+    recente em que o mesmo dia/mês já passou. Devolve None se não der para corrigir."""
+    hoje = hoje or agora().date()
+    limite = hoje + timedelta(days=1)
+    if 2000 <= d.year and d <= limite:
+        return d
+    for ano in (hoje.year, hoje.year - 1):
+        try:
+            c = date(ano, d.month, d.day)
+        except ValueError:
+            continue
+        if c <= limite:
+            return c
+    return None
+
+
 # Ordem das extrações dentro do dia
 EXTRACOES = {"Madrugada": 0, "Manhã": 1, "Tarde": 2, "Tarde II": 3, "Noite": 4}
 
@@ -178,9 +199,15 @@ def extrair_blocos(html, rotulo_depois=False):
         if not nome or not data:
             continue                                # ticker/bloco sem rótulo
         try:
-            iso = date(int(data[0]), int(data[1]), int(data[2])).isoformat()
+            d = date(int(data[0]), int(data[1]), int(data[2]))
         except ValueError:
             continue
+        ok = corrigir_data(d)
+        if ok is None:
+            continue
+        if ok != d:
+            CORRECOES.append((d.isoformat(), ok.isoformat()))
+        iso = ok.isoformat()
         blocos.append((iso, nome, premios))
     return blocos
 
@@ -226,6 +253,29 @@ def salvar_cache(c):
         json.dump(c, f)
 
 
+def reparar_cache(cache):
+    """Corrige no cache chaves com ano errado gravadas por versões anteriores."""
+    reparadas = 0
+    for k in list(cache):
+        iso, nome = k.split("|")
+        try:
+            d = date.fromisoformat(iso)
+        except ValueError:
+            cache.pop(k)
+            continue
+        ok = corrigir_data(d)
+        if ok is None:
+            cache.pop(k)
+        elif ok != d:
+            novo = f"{ok.isoformat()}|{nome}"
+            dados = cache.pop(k)
+            cache.setdefault(novo, dados)
+            reparadas += 1
+    if reparadas:
+        print(f"Cache: corrigi {reparadas} extração(ões) com ano errado.")
+    return reparadas
+
+
 def guardar(cache, blocos):
     """Põe blocos no cache. Devolve (novos, conflitos)."""
     novos = conflitos = 0
@@ -251,6 +301,7 @@ def montar_lista(cache, n):
 
 def obter_extracoes(n, arquivos, rotulo_depois, max_paginas):
     cache = carregar_cache()
+    reparar_cache(cache)
     if arquivos:
         for a in arquivos:
             with open(a, encoding="utf-8", errors="replace") as f:
@@ -288,6 +339,10 @@ def obter_extracoes(n, arquivos, rotulo_depois, max_paginas):
                          f"somente HTML') e rode:  python lotece_stats.py --arquivo pagina.html")
             salvar_cache(cache)
             print(f"AVISO: não consegui atualizar tudo ({e}). Usando o que há no cache.")
+    if CORRECOES:
+        errados = sorted({a for a, _ in CORRECOES})
+        print(f"AVISO: o site tem {len(CORRECOES)} extração(ões) com ano digitado errado "
+              f"({', '.join(errados)}); corrigi para o ano certo.")
     lista = montar_lista(cache, n)
     if not lista:
         sys.exit("Nenhuma extração disponível.")
