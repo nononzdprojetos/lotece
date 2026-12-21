@@ -12,8 +12,9 @@ Por isso as estatísticas são sobre milhar, centena, dezena (2 últimos
 dígitos), animal (grupo da Tabela dos Sonhos) e dígitos por posição.
 
 Uso:
-    python lotece_stats.py                  # últimas 300 extrações
-    python lotece_stats.py --n 600          # outra quantidade
+    python lotece_stats.py                  # TODO o histórico do site (guarda no cache)
+    python lotece_stats.py --n 600          # só as últimas 600 extrações
+    python lotece_stats.py --tempo-max 0    # sem limite de tempo ao baixar o histórico
     python lotece_stats.py --no-open        # não abrir o navegador
     python lotece_stats.py --teste          # dados aleatórios (sem internet)
     python lotece_stats.py --arquivo pagina.html
@@ -238,19 +239,31 @@ def url_pagina(pg):
     return BASE if pg is None else f"{BASE}?page_id=&pg={pg}&data="
 
 
+LIMITE_MIN = 0   # minutos máximos para o histórico antigo (0 = sem limite)
+META = {}      # estado do histórico: {"completo": bool, "pagina": próxima página a baixar}
+
+
 def carregar_cache():
+    global META
     if os.path.exists(CACHE):
         try:
             with open(CACHE, encoding="utf-8") as f:
-                return json.load(f)
+                c = json.load(f)
+            META = c.pop("_meta", {}) or {}
+            return c
         except Exception:
             pass
     return {}
 
 
 def salvar_cache(c):
-    with open(CACHE, "w", encoding="utf-8") as f:
-        json.dump(c, f)
+    d = dict(c)
+    if META:
+        d["_meta"] = META
+    tmp = CACHE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f)
+    os.replace(tmp, CACHE)
 
 
 def reparar_cache(cache):
@@ -296,7 +309,7 @@ def montar_lista(cache, n):
         itens.append({"iso": iso, "ext": nome, "ord": EXTRACOES.get(nome, 9), "premios": premios,
                       "data": datetime.strptime(iso, "%Y-%m-%d").strftime("%d/%m/%Y")})
     itens.sort(key=lambda e: (e["iso"], e["ord"]))
-    return itens[-n:]
+    return itens[-n:] if n else itens
 
 
 def obter_extracoes(n, arquivos, rotulo_depois, max_paginas):
@@ -310,26 +323,66 @@ def obter_extracoes(n, arquivos, rotulo_depois, max_paginas):
             print(f"{a}: {len(blocos)} extração(ões) lida(s), {novos} nova(s).")
         salvar_cache(cache)
     else:
-        sem_novos, total_novos = 0, 0
-        primeira_carga = not cache
+        total_novos = 0
+        inicio = time.time()
+        todas = (n == 0)
+        vistas_ant = None
+
+        def ler(pg):
+            nonlocal total_novos
+            html = baixar(url_pagina(pg))
+            blocos = extrair_blocos(html, rotulo_depois)
+            if pg is None and not blocos:
+                raise RuntimeError("não encontrei nenhum resultado na página (o site pode ter mudado "
+                                   "ou a página é montada por JavaScript)")
+            novos, conf = guardar(cache, blocos)
+            total_novos += novos
+            print(f"  página {'inicial' if pg is None else pg}: {len(blocos)} extrações, {novos} novas")
+            if conf:
+                print(f"  AVISO: {conf} extração(ões) com resultado diferente do cache (mantive o do cache).")
+            return blocos, novos
+
         try:
+            # 1) atualização rápida: páginas mais recentes até não haver mais novidade
+            sem_novos = 0
+            incompleto = todas and not META.get("completo")
             for pg in [None] + list(range(1, max_paginas + 1)):
-                html = baixar(url_pagina(pg))
-                blocos = extrair_blocos(html, rotulo_depois)
-                if pg is None and not blocos:
-                    raise RuntimeError("não encontrei nenhum resultado na página (o site pode ter mudado "
-                                       "ou a página é montada por JavaScript)")
-                novos, conf = guardar(cache, blocos)
-                total_novos += novos
-                print(f"  página {'inicial' if pg is None else pg}: {len(blocos)} extrações, {novos} novas")
-                if conf:
-                    print(f"  AVISO: {conf} extração(ões) com resultado diferente do cache (mantive o do cache).")
+                blocos, novos = ler(pg)
                 sem_novos = 0 if novos else sem_novos + 1
+                if incompleto and novos:
+                    META["pagina"] = max(int(META.get("pagina", 1)), (pg or 0) + 1)
                 if sem_novos >= 2 or not blocos:
                     break
-                if primeira_carga and len(cache) >= n:
-                    break               # primeira carga: já tenho o suficiente
-                time.sleep(0.4)
+                if not todas and len(cache) >= n:
+                    break
+                if incompleto and LIMITE_MIN and time.time() - inicio > LIMITE_MIN * 60:
+                    break               # sem tempo: o resto fica para a próxima execução
+                time.sleep(0.3)
+            salvar_cache(cache)
+
+            # 2) histórico completo: percorre até a última página do site (retoma de onde parou)
+            if todas and not META.get("completo") and not (LIMITE_MIN and time.time() - inicio > LIMITE_MIN * 60):
+                pg = max(1, int(META.get("pagina", 1)) - 10)      # recua 10 p/ cobrir deslocamento por resultados novos
+                while pg <= max_paginas:
+                    if LIMITE_MIN and time.time() - inicio > LIMITE_MIN * 60:
+                        META["pagina"] = pg
+                        salvar_cache(cache)
+                        print(f"Tempo máximo atingido: histórico parcial ({len(cache)} extrações). "
+                              f"Será continuado na próxima execução (a partir da página {pg}).")
+                        break
+                    blocos, novos = ler(pg)
+                    chaves = {(i, nm) for i, nm, _ in blocos}
+                    if not blocos or chaves == vistas_ant:
+                        META["completo"] = True
+                        META.pop("pagina", None)
+                        print("Histórico completo: cheguei à última página do site.")
+                        break
+                    vistas_ant = chaves
+                    pg += 1
+                    META["pagina"] = pg
+                    if pg % 20 == 0:
+                        salvar_cache(cache)
+                    time.sleep(0.3)
             salvar_cache(cache)
             print(f"Total de novas extrações: {total_novos}")
         except Exception as e:
@@ -515,7 +568,14 @@ CSS = """
 :root[data-theme="dark"]{--bg:#14191a;--fg:#ececf0;--mut:#9ab0b5;--card:#1d2527;--bd:#2f3d40;--ac:#66d9e8;--bar:#1f7a89;--hot:#ff8c5a;--cold:#74b4ff;color-scheme:dark}
 .tema{position:fixed;top:12px;right:12px;z-index:10;padding:7px 14px;border-radius:20px;border:1px solid var(--bd);background:var(--card);color:var(--fg);font:inherit;font-size:.85rem;cursor:pointer;box-shadow:0 1px 5px rgba(0,0,0,.25)}
 .tema:hover{border-color:var(--ac)}.wrap h1{padding-right:120px}
-@media print{.tema{display:none}}
+.abas{display:flex;gap:6px;margin:14px 0 0;border-bottom:1px solid var(--bd);flex-wrap:wrap}
+.abas a{padding:9px 16px;border-radius:10px 10px 0 0;text-decoration:none;color:var(--mut);font-weight:600;border:1px solid transparent;border-bottom:none;margin-bottom:-1px}
+.abas a.at{background:var(--card);color:var(--fg);border-color:var(--bd)}
+.cortes{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px;align-items:center}
+.cortes b{font-size:.85rem;margin-right:2px}
+.cortes a{padding:6px 13px;border-radius:18px;border:1px solid var(--bd);background:var(--card);color:var(--fg);text-decoration:none;font-size:.85rem}
+.cortes a.at{background:var(--ac,#2563eb);border-color:var(--ac,#2563eb);color:var(--bg);font-weight:600}
+@media print{.tema,.cortes,.abas{display:none}}
 @media (max-width:600px){.wrap h1{font-size:1.4rem;padding-right:108px}body{padding:14px}}
 *{box-sizing:border-box}body{margin:0;padding:20px;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.45}
 .wrap{max-width:1100px;margin:auto}h1{margin:0 0 4px}h2{margin:34px 0 10px;border-bottom:2px solid var(--ac);padding-bottom:4px}
@@ -597,7 +657,7 @@ def classe(v, esp, dp):
     return "hot" if v > esp + dp else "cold" if v < esp - dp else ""
 
 
-def gerar_html(R):
+def gerar_html(R, nav=""):
     T, ex = R["T"], R["ex"]
     td, tg = R["tab_d"], R["tab_g"]
     P = T * 10
@@ -606,9 +666,12 @@ def gerar_html(R):
          "<meta name='viewport' content='width=device-width,initial-scale=1'>"
          f"<title>LOTECE - Loteria dos Sonhos - Estatísticas</title><script>{JS_TEMA_HEAD}</script><style>{CSS}</style></head><body><button class='tema' id='tema' type='button' aria-label='Alternar entre tema claro e escuro'></button><div class='wrap'>"]
     por_ext = ", ".join(f"{n}: {v['n']}" for n, v in R["por_ext"].items())
-    h.append("<h1>Loteria dos Sonhos (LOTECE) — Estatísticas completas</h1>"
+    h.append("<h1>Loteria dos Sonhos (LOTECE) — Estatísticas completas</h1>" + nav +
              f"<div class='mut'>{T} extrações analisadas ({ex[0]['data']} a {ult['data']}) · {P} números sorteados · "
              f"gerado em {agora():%d/%m/%Y %H:%M} (Brasília) · fonte: lotece.com.br/resultados<br>Extrações por horário: {por_ext}</div>")
+    if META and not META.get("completo"):
+        h.append("<div class='aviso' style='margin-top:12px'><b>Histórico em carregamento:</b> o banco ainda não chegou ao "
+                 "primeiro sorteio do site; ele continua sendo completado automaticamente a cada atualização.</div>")
     h.append("<div class='aviso' style='margin-top:12px'>Cada extração sorteia 10 prêmios de 4 dígitos (milhar). "
              "A <b>dezena</b> é formada pelos 2 últimos dígitos e a <b>centena</b> pelos 3 últimos. Os <b>animais</b> seguem o mapeamento "
              "padrão de 25 grupos de 4 dezenas (01-04 = Avestruz … 97-00 = Vaca); confira se corresponde à Tabela dos Sonhos oficial.</div>")
@@ -728,19 +791,34 @@ def gerar_html(R):
 
 
 # ======================================================================
+def abas_html(spec, atual):
+    """spec = 'arquivo.html:Rótulo|arquivo2.html:Rótulo2'  (vazio = sem abas)"""
+    if not spec:
+        return ""
+    itens = [x.split(":", 1) for x in spec.split("|") if ":" in x]
+    return "<div class='abas'>" + "".join(
+        f"<a href='{f}'{' class=at' if f == atual else ''}>{r}</a>" for f, r in itens) + "</div>"
+
+
 def main():
     global SAIDA, CACHE
     ap = argparse.ArgumentParser(description="Estatísticas da Loteria dos Sonhos (LOTECE)")
-    ap.add_argument("--n", type=int, default=300, help="quantidade de extrações (padrão 300 = ~75 dias)")
+    ap.add_argument("--n", type=int, default=0, help="quantidade de extrações (padrão 0 = TODO o histórico do site)")
+    ap.add_argument("--tempo-max", type=int, default=20, help="minutos máximos baixando o histórico antigo por execução (0 = sem limite)")
     ap.add_argument("--no-open", action="store_true", help="não abrir o navegador")
     ap.add_argument("--teste", action="store_true", help="usa dados aleatórios, sem internet")
     ap.add_argument("--arquivo", nargs="+", help="lê página(s) HTML salva(s) em vez de baixar")
     ap.add_argument("--rotulo-depois", action="store_true",
                     help="use se data/extração aparecerem DEPOIS dos prêmios na página")
     ap.add_argument("--paginas", type=int, default=0, help="máximo de páginas a percorrer (padrão: automático)")
+    ap.add_argument("--cortes", default="100,300,500,1000,2000,5000,10000",
+                    help="períodos extras (últimas N extrações), separados por vírgula; o histórico completo sempre é gerado")
+    ap.add_argument("--abas", default="", help="menu de abas: 'arquivo.html:Rótulo|arquivo2.html:Rótulo2'")
     ap.add_argument("--saida", help="caminho do relatório HTML (padrão: ao lado do script)")
     ap.add_argument("--cache", help="caminho do arquivo de cache (padrão: ao lado do script)")
     a = ap.parse_args()
+    global LIMITE_MIN
+    LIMITE_MIN = a.tempo_max
     if a.saida:
         SAIDA = os.path.abspath(a.saida)
     if a.cache:
@@ -749,14 +827,30 @@ def main():
         os.makedirs(os.path.dirname(_p), exist_ok=True)
 
     if a.teste:
-        ex = extracoes_teste(a.n)
+        ex = extracoes_teste(a.n or 4000)
     else:
         print("Lendo resultados da LOTECE...")
-        ex = obter_extracoes(a.n, a.arquivo, a.rotulo_depois, a.paginas or max(10, a.n // 8 + 5))
-    R = calcular(ex)
-    resumo_terminal(R)
-    with open(SAIDA, "w", encoding="utf-8") as f:
-        f.write(gerar_html(R))
+        ex = obter_extracoes(a.n, a.arquivo, a.rotulo_depois, a.paginas or (20000 if a.n == 0 else max(10, a.n // 8 + 5)))
+    total = len(ex)
+    cortes = sorted({int(x) for x in a.cortes.replace(" ", "").split(",") if x.isdigit() and int(x) > 0 and int(x) < total})
+    base, ext = os.path.splitext(SAIDA)
+    nome = lambda c: os.path.basename(SAIDA if c == 0 else f"{base}-{c}{ext}")
+    def rotulo(c):
+        return f"Todo o histórico ({total})" if c == 0 else f"Últimas {c}"
+    todos = [0] + cortes[::-1]                      # 0 = tudo
+    resultados = {}
+    for c in todos:
+        sub = ex if c == 0 else ex[-c:]
+        nav = abas_html(a.abas, os.path.basename(SAIDA)) + ("<div class='cortes'><b>Período:</b>" +
+               "".join(f"<a href='{nome(k)}'{' class=at' if k == c else ''}>{rotulo(k)}</a>" for k in todos) + "</div>")
+        R = calcular(sub)
+        if c == 0:
+            resumo_terminal(R)
+        caminho = SAIDA if c == 0 else f"{base}-{c}{ext}"
+        with open(caminho, "w", encoding="utf-8") as f:
+            f.write(gerar_html(R, nav))
+        resultados[c] = caminho
+    print(f"Relatórios gerados: {', '.join(nome(c) for c in todos)}")
     if not a.no_open:
         webbrowser.open("file://" + SAIDA)
 
